@@ -1,0 +1,335 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Currency {
+  XOF
+  USD
+}
+
+enum UserRole {
+  OWNER
+  EMPLOYEE
+}
+
+enum StockMovementType {
+  RECEIPT
+  SALE
+  ADJUSTMENT
+  WRITE_OFF
+  REVERSAL
+}
+
+enum SaleStatus {
+  COMPLETED
+  VOIDED
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  MOBILE_MONEY
+  CARD
+  OTHER
+}
+
+enum StocktakeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ShipmentStatus {
+  REQUESTED
+  SHIPPED
+  IN_TRANSIT
+  RECEIVED
+}
+
+model User {
+  id           String          @id @default(uuid())
+  name         String
+  email        String          @unique
+  passwordHash String          @map("password_hash")
+  role         UserRole        @default(EMPLOYEE)
+  isActive     Boolean         @default(true) @map("is_active")
+  sessions     Session[]
+  movements    StockMovement[]
+  auditLogs    AuditLog[]
+  sales        Sale[]
+  payments     Payment[]
+  stocktakes   Stocktake[] @relation("StocktakeRequester")
+  decidedStocktakes Stocktake[] @relation("StocktakeDecider")
+  shipments         Shipment[] @relation("ShipmentCreator")
+  receivedShipments Shipment[] @relation("ShipmentReceiver")
+  writeOffs        WriteOff[]
+  createdAt    DateTime        @default(now()) @map("created_at")
+  updatedAt    DateTime        @updatedAt @map("updated_at")
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(uuid())
+  tokenHash String   @unique @map("token_hash")
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model Warehouse {
+  id        String          @id @default(uuid())
+  name      String          @unique
+  isActive  Boolean         @default(true) @map("is_active")
+  movements StockMovement[]
+  sales     Sale[]
+  balances  StockBalance[]
+  stocktakes Stocktake[]
+  shipments  Shipment[]
+  writeOffs  WriteOff[]
+  createdAt DateTime        @default(now()) @map("created_at")
+  updatedAt DateTime        @updatedAt @map("updated_at")
+
+  @@map("warehouses")
+}
+
+model Product {
+  id               String         @id @default(uuid())
+  sku              String         @unique
+  name             String
+  description      String?
+  piecesPerCarton  Int            @map("pieces_per_carton")
+  isActive         Boolean        @default(true) @map("is_active")
+  prices           ProductPrice[]
+  stockMovements   StockMovement[]
+  saleItems        SaleItem[]
+  stockBalances    StockBalance[]
+  stocktakeItems   StocktakeItem[]
+  shipmentItems    ShipmentItem[]
+  writeOffItems    WriteOffItem[]
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  @@map("products")
+}
+
+model ProductPrice {
+  id        String   @id @default(uuid())
+  productId String   @map("product_id")
+  currency  Currency
+  amount    Decimal  @db.Decimal(19, 4)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@unique([productId, currency])
+  @@map("product_prices")
+}
+
+model StockMovement {
+  id             String            @id @default(uuid())
+  productId      String            @map("product_id")
+  warehouseId    String            @map("warehouse_id")
+  type           StockMovementType
+  quantityPieces Int               @map("quantity_pieces")
+  reason         String?
+  referenceType  String?           @map("reference_type")
+  referenceId    String?           @map("reference_id")
+  product        Product           @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouse      Warehouse         @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdById    String?           @map("created_by_id")
+  createdBy      User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  @@index([productId, warehouseId, createdAt])
+  @@index([referenceType, referenceId])
+  @@map("stock_movements")
+}
+
+model StockBalance {
+  id             String    @id @default(uuid())
+  productId      String    @map("product_id")
+  warehouseId    String    @map("warehouse_id")
+  quantityPieces Int       @default(0) @map("quantity_pieces")
+  product        Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  warehouse      Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  @@unique([productId, warehouseId])
+  @@map("stock_balances")
+}
+
+model Sale {
+  id          String      @id @default(uuid())
+  warehouseId String      @map("warehouse_id")
+  createdById String      @map("created_by_id")
+  currency    Currency
+  status      SaleStatus  @default(COMPLETED)
+  totalAmount Decimal     @map("total_amount") @db.Decimal(19, 4)
+  customerName String?    @map("customer_name")
+  warehouse   Warehouse   @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdBy   User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  items       SaleItem[]
+  payments    Payment[]
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  @@index([warehouseId, createdAt])
+  @@index([createdById, createdAt])
+  @@map("sales")
+}
+
+model SaleItem {
+  id             String   @id @default(uuid())
+  saleId         String   @map("sale_id")
+  productId      String   @map("product_id")
+  quantityPieces Int      @map("quantity_pieces")
+  unitPrice      Decimal  @map("unit_price") @db.Decimal(19, 4)
+  lineTotal      Decimal  @map("line_total") @db.Decimal(19, 4)
+  sale           Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([productId])
+  @@map("sale_items")
+}
+
+model Payment {
+  id          String        @id @default(uuid())
+  saleId      String        @map("sale_id")
+  amount      Decimal       @db.Decimal(19, 4)
+  method      PaymentMethod
+  reference   String?
+  receivedById String       @map("received_by_id")
+  sale        Sale          @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  receivedBy  User          @relation(fields: [receivedById], references: [id], onDelete: Restrict)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  @@index([saleId, createdAt])
+  @@index([receivedById, createdAt])
+  @@map("payments")
+}
+
+model Stocktake {
+  id            String          @id @default(uuid())
+  warehouseId   String          @map("warehouse_id")
+  requestedById String          @map("requested_by_id")
+  status        StocktakeStatus @default(PENDING)
+  reason        String
+  decisionNote  String?         @map("decision_note")
+  decidedById   String?         @map("decided_by_id")
+  decidedAt     DateTime?       @map("decided_at")
+  warehouse     Warehouse       @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  requestedBy   User            @relation("StocktakeRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  decidedBy     User?           @relation("StocktakeDecider", fields: [decidedById], references: [id], onDelete: Restrict)
+  items         StocktakeItem[]
+  createdAt     DateTime        @default(now()) @map("created_at")
+  updatedAt     DateTime        @updatedAt @map("updated_at")
+
+  @@index([warehouseId, status, createdAt])
+  @@index([requestedById, createdAt])
+  @@map("stocktakes")
+}
+
+model StocktakeItem {
+  id                String    @id @default(uuid())
+  stocktakeId       String    @map("stocktake_id")
+  productId         String    @map("product_id")
+  expectedPieces    Int       @map("expected_pieces")
+  countedPieces     Int       @map("counted_pieces")
+  adjustmentPieces  Int       @map("adjustment_pieces")
+  stocktake         Stocktake @relation(fields: [stocktakeId], references: [id], onDelete: Restrict)
+  product           Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([stocktakeId, productId])
+  @@map("stocktake_items")
+}
+
+model Shipment {
+  id            String         @id @default(uuid())
+  warehouseId   String         @map("warehouse_id")
+  createdById   String         @map("created_by_id")
+  status        ShipmentStatus @default(REQUESTED)
+  supplierName  String?        @map("supplier_name")
+  reference     String?
+  receivedById  String?        @map("received_by_id")
+  receivedAt    DateTime?      @map("received_at")
+  warehouse     Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdBy     User           @relation("ShipmentCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  receivedBy    User?          @relation("ShipmentReceiver", fields: [receivedById], references: [id], onDelete: Restrict)
+  items         ShipmentItem[]
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  @@index([warehouseId, status, createdAt])
+  @@index([createdById, createdAt])
+  @@map("shipments")
+}
+
+model ShipmentItem {
+  id             String   @id @default(uuid())
+  shipmentId     String   @map("shipment_id")
+  productId      String   @map("product_id")
+  orderedPieces  Int      @map("ordered_pieces")
+  receivedPieces Int      @default(0) @map("received_pieces")
+  damagedPieces  Int      @default(0) @map("damaged_pieces")
+  shipment       Shipment @relation(fields: [shipmentId], references: [id], onDelete: Restrict)
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([shipmentId, productId])
+  @@map("shipment_items")
+}
+
+model WriteOff {
+  id          String         @id @default(uuid())
+  warehouseId String         @map("warehouse_id")
+  createdById String         @map("created_by_id")
+  reason      String
+  warehouse   Warehouse      @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+  createdBy   User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  items       WriteOffItem[]
+  createdAt   DateTime       @default(now()) @map("created_at")
+
+  @@index([warehouseId, createdAt])
+  @@index([createdById, createdAt])
+  @@map("write_offs")
+}
+
+model WriteOffItem {
+  id             String   @id @default(uuid())
+  writeOffId     String   @map("write_off_id")
+  productId      String   @map("product_id")
+  quantityPieces Int      @map("quantity_pieces")
+  writeOff       WriteOff @relation(fields: [writeOffId], references: [id], onDelete: Restrict)
+  product        Product  @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@unique([writeOffId, productId])
+  @@map("write_off_items")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  metadata   Json?
+  actorId    String?  @map("actor_id")
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
